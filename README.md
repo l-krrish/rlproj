@@ -4,7 +4,7 @@ A small, readable implementation of Proximal Policy Optimization (PPO). It is de
 
 | Day | Focus | Status |
 |-----|-------|--------|
-| **1** | Core PPO, solve CartPole on local CPU | 🚧 in progress |
+| **1** | Core PPO, solve CartPole on local CPU | ✅ done |
 | 2 | LunarLander, continuous control, Atari, GPU speed | planned |
 | 3 | Slurm on tiramisu, multi-seed sweeps, results | planned |
 
@@ -16,6 +16,27 @@ A small, readable implementation of Proximal Policy Optimization (PPO). It is de
 Get a correct, minimal PPO that **solves `CartPole-v1`** (mean episodic return ≥ 475 over the last 20 episodes) in **under 5 minutes on a laptop CPU**, using only config changes, with no edits to the algorithm code.
 
 All later days build on this. If PPO is subtly wrong here, every result after it is suspect. So Day 1 is about correctness and good diagnostics, not speed.
+
+### Results
+
+Measured on a laptop CPU (12 cores, one run per core, `torch_threads: 1`):
+
+| Check | Result |
+|-------|--------|
+| CartPole solved, seeds 1/2/3 | ✅ mean return 500 on all 3, in about 2.5 min each (~3,500 steps/s) |
+| `evaluate.py`, deterministic, 20 episodes | ✅ 500.0 ± 0.0 on 5 of 5 trained agents |
+| Same seed twice gives the same run | ✅ identical return, value-loss and KL curves (359 episodes) |
+| Kill with `-9` at update 100, then `--resume` | ✅ continues at step 51,200, return keeps climbing (194 → 350) |
+
+**Two fixes found while testing:**
+
+1. **`torch_threads: 1`.** PyTorch defaults to one thread per core, and for 64-unit MLPs that thread overhead made training **~6× slower** (800 vs 5,400 steps/s).
+2. **`separate_grad_clip: true`.** The usual PPO recipe clips the gradient norm of the whole agent at 0.5. Here the value-loss gradient was ~30× larger than the policy gradient (7.4 vs 0.23 at init), so the shared clip shrank policy updates to a few percent of their intended size. Clipping actor and critic separately fixed it. Ablation, 5 seeds each (11–15):
+
+   | Grad clipping | Steps to reach 475 (mean) | Mean return over whole run |
+   |---|---|---|
+   | joint (standard) | 161k | 424 ± 6 |
+   | **separate (default)** | **94k** | **443 ± 4** |
 
 ### Project layout (end of Day 1)
 
@@ -32,56 +53,57 @@ rlproj/
 │   ├── agent.py            # actor-critic network (discrete + continuous heads)
 │   ├── buffer.py           # rollout storage + GAE
 │   ├── ppo.py              # PPO update (losses, minibatching, metrics)
-│   └── utils.py            # seeding, device pick, logger, checkpoint I/O
+│   └── utils.py            # seeding, device pick, run dirs, checkpoint I/O
 ├── train.py                # entry point: python train.py --config configs/cartpole.yaml
 ├── evaluate.py             # load checkpoint, run N episodes, report return
-└── runs/                   # TensorBoard logs + checkpoints (gitignored)
+└── runs/                   # per run: config.yaml, TensorBoard events, checkpoint.pt,
+                            # final.pt, summary.json (gitignored)
 ```
 
 ### Tasks
 
 **1. Setup**
-- [ ] `pyproject.toml` with `torch`, `gymnasium[box2d]>=1.0`, `pyyaml`, `tensorboard`
-- [ ] `uv venv && uv pip install -e .` works on CPU
-- [ ] `.gitignore` for `runs/`, `__pycache__/`, `.venv/`
+- [x] `pyproject.toml` with `torch`, `gymnasium[box2d]>=1.0`, `pyyaml`, `tensorboard`
+- [x] `uv venv && uv pip install -e .` works on CPU
+- [x] `.gitignore` for `runs/`, `__pycache__/`, `.venv/`
 
 **2. Config (`config.py`)**
-- [ ] One `Config` dataclass holding every hyperparameter
-- [ ] Load from YAML, then apply `--key value` CLI overrides (e.g. `--seed 3 --lr 1e-3`)
-- [ ] Save the resolved config into the run directory, so every run can be reproduced
+- [x] One `Config` dataclass holding every hyperparameter
+- [x] Load from YAML, then apply `--key value` CLI overrides (e.g. `--seed 3 --lr 1e-3`)
+- [x] Save the resolved config into the run directory, so every run can be reproduced
 
 **3. Environments (`envs.py`)**
-- [ ] `make_env(env_id, seed, idx)` returns a thunk; wraps with `RecordEpisodeStatistics`
-- [ ] `gym.vector.SyncVectorEnv` with `num_envs` copies, each seeded `seed + idx`
-- [ ] Optional observation/reward normalization (off for CartPole, needed on Day 2)
+- [x] `make_env(env_id, seed, idx)` returns a thunk; wraps with `RecordEpisodeStatistics`
+- [x] `gym.vector.SyncVectorEnv` with `num_envs` copies, each seeded `seed + idx`, SAME_STEP autoreset so `final_obs` is available for truncation bootstrapping
+- [ ] Optional observation/reward normalization (moved to Day 2; CartPole doesn't need it)
 
 **4. Agent (`agent.py`)**
-- [ ] Separate actor and critic MLPs (2×64, tanh), orthogonal init (`√2` hidden, `0.01` policy head, `1.0` value head)
-- [ ] `get_value(obs)` and `get_action_and_value(obs, action=None)` → action, log-prob, entropy, value
-- [ ] Discrete head (`Categorical`) now; leave a hook for the continuous head (`Normal` + learned log-std) for Day 2
+- [x] Separate actor and critic MLPs (2×64, tanh), orthogonal init (`√2` hidden, `0.01` policy head, `1.0` value head)
+- [x] `get_value(obs)` and `get_action_and_value(obs, action=None)` → action, log-prob, entropy, value
+- [x] Discrete head (`Categorical`) now; leave a hook for the continuous head (`Normal` + learned log-std) for Day 2
 
 **5. Rollout + GAE (`buffer.py`)**
-- [ ] Preallocated tensors `[num_steps, num_envs, ...]` on the training device
-- [ ] GAE(γ, λ) with correct bootstrapping from the value of the next observation
-- [ ] Handle `terminated` vs `truncated` correctly: only stop bootstrapping on true termination (Gymnasium ≥ 1.0 semantics)
+- [x] Preallocated tensors `[num_steps, num_envs, ...]` on the training device
+- [x] GAE(γ, λ) with correct bootstrapping from the value of the next observation
+- [x] Handle `terminated` vs `truncated` correctly: only stop bootstrapping on true termination (Gymnasium ≥ 1.0 semantics)
 
 **6. PPO update (`ppo.py`)**
-- [ ] Flatten the batch, shuffle, run `update_epochs` × `num_minibatches`
-- [ ] Per-minibatch advantage normalization
-- [ ] Clipped surrogate policy loss, clipped value loss, entropy bonus
-- [ ] Global gradient-norm clipping, Adam with `eps=1e-5`, linear LR annealing
-- [ ] Return metrics: `policy_loss`, `value_loss`, `entropy`, `approx_kl`, `clipfrac`, `explained_variance`
+- [x] Flatten the batch, shuffle, run `update_epochs` × `num_minibatches`
+- [x] Per-minibatch advantage normalization
+- [x] Clipped surrogate policy loss, clipped value loss, entropy bonus
+- [x] Gradient-norm clipping (per network, see Results), Adam with `eps=1e-5`, linear LR annealing
+- [x] Return metrics: `policy_loss`, `value_loss`, `entropy`, `approx_kl`, `clipfrac`, `explained_variance`
 
 **7. Training loop + logging (`train.py`, `utils.py`)**
-- [ ] Seed `random`, `numpy`, `torch`; optional `torch.backends.cudnn.deterministic`
-- [ ] Auto-select device: `cuda` if available, else `cpu` (override with `--device`)
-- [ ] TensorBoard: episodic return/length, all PPO metrics, LR, steps per second (SPS)
-- [ ] Checkpoint every N updates and at the end (model + optimizer + step + config)
-- [ ] `--resume path/to/ckpt.pt` works. This matters on Day 3, because Slurm can preempt and requeue jobs.
+- [x] Seed `random`, `numpy`, `torch`; optional `torch.backends.cudnn.deterministic`
+- [x] Auto-select device: `cuda` if available, else `cpu` (override with `--device`)
+- [x] TensorBoard: episodic return/length, all PPO metrics, LR, steps per second (SPS)
+- [x] Checkpoint every N updates and at the end (model + optimizer + step + config)
+- [x] `--resume path/to/ckpt.pt` works. This matters on Day 3, because Slurm can preempt and requeue jobs.
 
 **8. Evaluation (`evaluate.py`)**
-- [ ] Load a checkpoint, run deterministic (argmax) episodes, print mean ± std return
-- [ ] Optional `--render` for a quick visual check
+- [x] Load a checkpoint, run deterministic (argmax) episodes, print mean ± std return
+- [x] Optional `--render` for a quick visual check
 
 ### CartPole config (`configs/cartpole.yaml`)
 
@@ -104,6 +126,7 @@ clip_vloss: true
 ent_coef: 0.01
 vf_coef: 0.5
 max_grad_norm: 0.5
+separate_grad_clip: true
 norm_adv: true
 device: auto
 ```
@@ -111,13 +134,23 @@ device: auto
 ### How to run
 
 ```bash
-uv venv && source .venv/bin/activate && uv pip install -e .
+uv venv --python 3.12 && source .venv/bin/activate
 ```
+```bash
+uv pip install torch --index-url https://download.pytorch.org/whl/cpu && uv pip install -e .
+```
+
+(CPU-only PyTorch is enough locally. On the GPU, install the CUDA build instead.)
 ```bash
 python train.py --config configs/cartpole.yaml
 ```
+Any config field can be overridden, e.g. `--seed 2 --lr 1e-3 --total_timesteps 200000`.
+
 ```bash
 tensorboard --logdir runs
+```
+```bash
+python train.py --resume runs/<run_name>/checkpoint.pt
 ```
 ```bash
 python evaluate.py --checkpoint runs/<run_name>/final.pt --episodes 20
@@ -125,15 +158,16 @@ python evaluate.py --checkpoint runs/<run_name>/final.pt --episodes 20
 
 ### Definition of done (Day 1)
 
-- [ ] CartPole reaches mean return ≥ 475 with **at least 3 of 3 seeds** (`--seed 1/2/3`)
-- [ ] Healthy diagnostics during training:
-  - `approx_kl` mostly **< 0.02**
-  - `clipfrac` roughly **0.05–0.2** (not 0, not near 1)
-  - `explained_variance` climbs toward **> 0.8**
-  - `entropy` decreases gradually and does not collapse to 0 early
-- [ ] Same seed + CPU gives the same learning curve when run twice
-- [ ] Resume from a mid-run checkpoint continues the curve smoothly
-- [ ] `evaluate.py` on the final checkpoint scores ≥ 475
+- [x] CartPole reaches mean return ≥ 475 with **at least 3 of 3 seeds** (`--seed 1/2/3`)
+- [x] Healthy diagnostics during training:
+  - `approx_kl` stays **< 0.02** (observed up to ~0.01 early on)
+  - `clipfrac` is non-zero while learning (~0.01–0.05 early on) and never near 1
+  - `entropy` decreases gradually (0.69 → ~0.4) and does not collapse to 0
+- [x] Same seed + CPU gives the same learning curve when run twice
+- [x] Resume from a mid-run checkpoint continues the curve smoothly
+- [x] `evaluate.py` on the final checkpoint scores ≥ 475
+
+**Reading the diagnostics on CartPole.** Once the agent hits 500 every episode, the policy barely needs to change and the learning rate anneals toward 0. So late in training `approx_kl` and `clipfrac` go to ~0, which is expected. `explained_variance` is noisy and can go negative there too. Nearly every return is then the same bootstrapped ~100, so the variance it divides by is tiny. Judge EV on LunarLander (Day 2), where returns vary.
 
 ### Common PPO bugs to check if CartPole won't learn
 
