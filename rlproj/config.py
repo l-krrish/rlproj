@@ -32,6 +32,9 @@ class Config:
     num_minibatches: int = 4
     update_epochs: int = 4
     max_grad_norm: float = 0.5
+    # Clip actor and critic gradients separately. With one global clip, the much larger
+    # value-loss gradient eats the whole norm budget and shrinks policy updates ~10-100x.
+    separate_grad_clip: bool = True
 
     # PPO / GAE
     gamma: float = 0.99

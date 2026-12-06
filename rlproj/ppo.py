@@ -23,7 +23,7 @@ def ppo_update(agent: Agent, optimizer: torch.optim.Optimizer, batch: dict[str, 
     """Run update_epochs x num_minibatches of PPO on one rollout batch.
 
     Clipped surrogate loss, (optionally clipped) value loss, entropy bonus,
-    per-minibatch advantage normalization, global grad-norm clipping.
+    per-minibatch advantage normalization, grad-norm clipping (per network by default).
 
     Returns metrics: policy_loss, value_loss, entropy, approx_kl, old_approx_kl,
     clipfrac, explained_variance, epochs (actually run, < update_epochs if
@@ -78,7 +78,11 @@ def ppo_update(agent: Agent, optimizer: torch.optim.Optimizer, batch: dict[str, 
 
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
-            nn.utils.clip_grad_norm_(agent.parameters(), cfg.max_grad_norm)
+            if cfg.separate_grad_clip:
+                nn.utils.clip_grad_norm_(agent.actor.parameters(), cfg.max_grad_norm)
+                nn.utils.clip_grad_norm_(agent.critic.parameters(), cfg.max_grad_norm)
+            else:
+                nn.utils.clip_grad_norm_(agent.parameters(), cfg.max_grad_norm)
             optimizer.step()
 
         if cfg.target_kl is not None and approx_kl > cfg.target_kl:
