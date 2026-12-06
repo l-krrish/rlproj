@@ -19,6 +19,7 @@ class Config:
     run_dir: str = "runs"
     device: str = "auto"  # "auto" | "cpu" | "cuda"
     torch_deterministic: bool = True
+    torch_threads: int = 1  # tiny MLPs run much faster single-threaded
 
     # rollout
     total_timesteps: int = 500_000

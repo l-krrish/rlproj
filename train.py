@@ -56,6 +56,7 @@ def main() -> None:
     save_config(cfg, run_dir / "config.yaml")
 
     set_seed(cfg.seed, cfg.torch_deterministic)
+    torch.set_num_threads(cfg.torch_threads)
     device = get_device(cfg.device)
 
     envs = make_vector_env(cfg.env_id, cfg.num_envs, cfg.seed)
